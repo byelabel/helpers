@@ -1,11 +1,12 @@
 # helpers
 
-`helpers/` is a **separate pnpm workspace** (not part of the service monorepo build) that produces the two published npm packages every other project consumes:
+`helpers/` is a **separate pnpm workspace** (not part of the service monorepo build) that produces the three published npm packages every other project consumes:
 
 | Package | Consumed by | Purpose |
 |---|---|---|
 | `@byelabel/utils` | all 15 backend/gateway services + `app-ui`, `admin-ui` | config, db, rabbit, redis, events, jobs, log, validator, error, output, dto, money, number, string, data, crypt, encryption, address |
 | `@byelabel/react` | `app-ui`, `admin-ui` only | hooks (`useTable`, `useDebouncedValue`, …), `AppContext`, color utils |
+| `@byelabel/secrets` | the 13 backend/gateway services (Docker `CMD` only) | loads AWS Secrets Manager values into `process.env` before a service boots — see *secrets* below |
 
 ## Layout & build
 
@@ -16,6 +17,7 @@ helpers/
   tsconfig.base.json
   packages/utils/src/utils/*.ts   -> build/utils/*.js  (CommonJS, target ES6)
   packages/react/src/...          -> build/...         (ESM)
+  packages/secrets/src/*.ts       -> build/*.js        (ESM)
   scripts/release.mjs             # version + CHANGELOG + build + test + tag + push
 ```
 
@@ -283,6 +285,26 @@ Rules it encodes: **gateways decide** (build `me.access` once per request with `
 `useClipboard` `useCountdown` `useDebounceEffect` `useDebouncedValue` `useInterval` `useIsInit` `useIsMobile` `useIsomorphicLayoutEffect` `useMounted` `useScript` `useTable` `useTabs` `useTimeout`; `AppContext`; `utils/color`. Subpaths `/hooks`, `/contexts`, `/utils`, `/color`. ESM, React ≥18 peer.
 
 ---
+
+## `@byelabel/secrets`
+
+Production secrets live in **AWS Secrets Manager**, not in the `.env` that each Dockerfile copies into its image. A service's container starts with
+
+```dockerfile
+CMD ["node", "--import", "@byelabel/secrets/register", "build/index.js"]
+```
+
+`register` is an ES module, so Node finishes it (its top-level `await` included) before `build/index.js` starts: the values are in `process.env` before `@byelabel/utils/config` reads `.env` and before any module reads its configuration. No service code changes.
+
+- **Which secrets**: `AWS_SECRETS`, comma-separated ids or ARNs, from the container environment or else from `.env` (only that key and `AWS_REGION` are read from it there; the rest of `.env` is still loaded by `utils/config` as before). Production uses `byelabel/prod/shared,byelabel/prod/<service>`; a later secret wins over an earlier one. **No `AWS_SECRETS` ⇒ nothing happens**, so development needs no AWS.
+- **Format**: each secret is a JSON object of variables (Secrets Manager's key/value form): `{"DB_PASSWORD": "…", "USPS_WEBHOOK_SECRET": "…"}`. Numbers and booleans become text; plaintext, binary, nested values and invalid names are refused.
+- **Precedence**: real environment (compose `environment:`, shell) **>** Secrets Manager **>** `.env`. dotenv never overrides a variable that is already set, which is what puts a secret above `.env`. A secret key the environment already has is left alone and its *name* is logged as a warning (`Secrets not applied, already set in the environment: …`). Values are never logged.
+- **Credentials**: the AWS SDK default chain — on EC2 the instance role through IMDS. A container on a docker bridge network is one hop further away, so the instances need **IMDSv2 hop limit 2** (`aws ec2 modify-instance-metadata-options --http-put-response-hop-limit 2 --http-endpoint enabled --instance-id …`); with the default 1 every boot fails with `CredentialsProviderError`. The role needs `secretsmanager:GetSecretValue` on the service's own ids (plus `kms:Decrypt` when the secrets use a customer-managed key).
+- **Failure stops the boot**: an unreadable secret, a missing `AWS_REGION` or a malformed value prints `Secrets Manager: …` and exits 1, rather than starting a service on missing credentials. Timeouts: 5 s connect, 10 s request, 3 attempts.
+- **Cluster**: only the primary calls AWS; `cluster.fork()` hands its environment to the workers (which also run `--import`, and skip).
+- **Rotation**: values are read once at boot. After changing a secret, restart the service.
+- `loadSecrets(options)` from `@byelabel/secrets` is the same logic as a function (`ids`, `region`, `envFile`, `env`, `client` for tests) returning `{ ids, keys, skipped }`.
+- Peer dependency `@byelabel/utils >=3.6.0` (only `/validator`), so it works next to either utils major.
 
 ## Conventions this library imposes
 

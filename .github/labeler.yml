@@ -6,6 +6,10 @@
   - changed-files:
       - any-glob-to-any-file: 'packages/react/**'
 
+'package: secrets':
+  - changed-files:
+      - any-glob-to-any-file: 'packages/secrets/**'
+
 'docs':
   - changed-files:
       - any-glob-to-any-file:

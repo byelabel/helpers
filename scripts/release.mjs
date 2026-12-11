@@ -16,7 +16,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { resolve } from 'node:path';
 
-const PACKAGES = ['utils', 'react'];
+const PACKAGES = ['utils', 'react', 'secrets'];
 const BUMPS = ['auto', 'patch', 'minor', 'major'];
 const semverRe = /^\d+\.\d+\.\d+$/;
 
@@ -231,7 +231,7 @@ if (noPush) {
 // ---------------------------------------------------------------- helpers
 
 function usage() {
-  console.log(`Usage: pnpm release [utils|react|all] [auto|patch|minor|major|<x.y.z>] [flags]
+  console.log(`Usage: pnpm release [utils|react|secrets|all] [auto|patch|minor|major|<x.y.z>] [flags]
 
   (no arguments)   release every package that has unreleased commits
 
