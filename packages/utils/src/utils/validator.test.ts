@@ -3,6 +3,7 @@ import {
   isArray,
   isBoolean,
   isEmail,
+  isPhoneNumber,
   isInteger,
   isNonEmptyArray,
   isNonEmptyString,
@@ -87,5 +88,44 @@ describe('isNumeric NaN handling', () => {
     expect(isNumeric(0)).toBe(true);
     expect(isNumeric(-1.5)).toBe(true);
     expect(isNumeric('3.14')).toBe(true);
+  });
+});
+
+describe('isPhoneNumber', () => {
+  it.each([
+    '+491751212448',
+    '+49 1751 212448',
+    '+49 175 12 12 448',
+    '+49 (0)175 1212448',
+    '0049 175 1212448',
+    '0175 1212448',
+    '+49 30 123456',
+    '+44 20 7946 0958',
+    '+33 6 12 34 56 78',
+    '+90 532 123 45 67',
+    '+1 (555) 123-4567',
+    '555.123.4567',
+    '555-123-4567 ext. 89',
+    '+1 555 123 4567 x12',
+    ' +491751212448 ',
+  ])('accepts %s', (value) => {
+    expect(isPhoneNumber(value)).toBe(true);
+  });
+
+  it.each([
+    '',
+    '   ',
+    '123456',
+    '+1234567890123456',
+    'abc1234567',
+    '+49 175 abc 1212',
+    '++491751212448',
+    '+49 (175 1212448',
+    '-491751212448',
+    null,
+    undefined,
+    4915112345678,
+  ])('rejects %s', (value) => {
+    expect(isPhoneNumber(value)).toBe(false);
   });
 });

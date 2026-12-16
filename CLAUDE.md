@@ -77,7 +77,7 @@ All predicates, all return `boolean` (most are TS type guards). Backbone of the 
 | `isFunction(v)` / `isAsyncFunction(v)` | `isFunction` is `'[object Function]'` **or** `isAsyncFunction`; generator functions (`'[object GeneratorFunction]'`) are **not** matched |
 | `isUUID(v)` | RFC 4122 v1–v8, plus nil and max UUIDs |
 | `isEmail(v)` | `/^[^@]+@[^@]+$/` — deliberately loose |
-| `isPhoneNumber(v)` | NANP-ish with optional country code and extension |
+| `isPhoneNumber(v)` | Any grouping: optional `+`/`00`, digits with spaces, `-`, `.`, `/`, parentheses or a `(0)` trunk, optional `ext`/`x`/`#` extension; 7–15 digits (E.164) |
 | `isURL(v)` | parses as a URL **and** scheme is `http:`/`https:` |
 | `isTCNumber(v)` | Turkish national id checksum |
 
@@ -288,7 +288,9 @@ Rules it encodes: **gateways decide** (build `me.access` once per request with `
 
 ## `@byelabel/secrets`
 
-Production secrets live in **AWS Secrets Manager**, not in the `.env` that each Dockerfile copies into its image. A service's container starts with
+**Production does not use this package.** The services run on ECS Fargate, where the task definition's `secrets` inject the Secrets Manager values as environment variables (see the root `CLAUDE.md`, *Production deployment and secrets*). The Dockerfiles still start through `register`, but with no `AWS_SECRETS` it does nothing. It is for running a service somewhere ECS does not inject secrets, such as a plain EC2 host or a local container against production secrets.
+
+A service's container starts with
 
 ```dockerfile
 CMD ["node", "--import", "@byelabel/secrets/register", "build/index.js"]
@@ -299,7 +301,7 @@ CMD ["node", "--import", "@byelabel/secrets/register", "build/index.js"]
 - **Which secrets**: `AWS_SECRETS`, comma-separated ids or ARNs, from the container environment or else from `.env` (only that key and `AWS_REGION` are read from it there; the rest of `.env` is still loaded by `utils/config` as before). Production uses `byelabel/prod/shared,byelabel/prod/<service>`; a later secret wins over an earlier one. **No `AWS_SECRETS` ⇒ nothing happens**, so development needs no AWS.
 - **Format**: each secret is a JSON object of variables (Secrets Manager's key/value form): `{"DB_PASSWORD": "…", "USPS_WEBHOOK_SECRET": "…"}`. Numbers and booleans become text; plaintext, binary, nested values and invalid names are refused.
 - **Precedence**: real environment (compose `environment:`, shell) **>** Secrets Manager **>** `.env`. dotenv never overrides a variable that is already set, which is what puts a secret above `.env`. A secret key the environment already has is left alone and its *name* is logged as a warning (`Secrets not applied, already set in the environment: …`). Values are never logged.
-- **Credentials**: the AWS SDK default chain — on EC2 the instance role through IMDS. A container on a docker bridge network is one hop further away, so the instances need **IMDSv2 hop limit 2** (`aws ec2 modify-instance-metadata-options --http-put-response-hop-limit 2 --http-endpoint enabled --instance-id …`); with the default 1 every boot fails with `CredentialsProviderError`. The role needs `secretsmanager:GetSecretValue` on the service's own ids (plus `kms:Decrypt` when the secrets use a customer-managed key).
+- **Credentials**: the AWS SDK default chain (environment, profile, ECS task role, EC2 instance role). On EC2 with docker's bridge network the container is one hop further from IMDS, so the instance needs IMDSv2 hop limit 2, or every boot fails with `CredentialsProviderError`. The role needs `secretsmanager:GetSecretValue` on the service's own ids (plus `kms:Decrypt` when the secrets use a customer-managed key).
 - **Failure stops the boot**: an unreadable secret, a missing `AWS_REGION` or a malformed value prints `Secrets Manager: …` and exits 1, rather than starting a service on missing credentials. Timeouts: 5 s connect, 10 s request, 3 attempts.
 - **Cluster**: only the primary calls AWS; `cluster.fork()` hands its environment to the workers (which also run `--import`, and skip).
 - **Rotation**: values are read once at boot. After changing a secret, restart the service.

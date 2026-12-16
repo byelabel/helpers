@@ -110,13 +110,27 @@ export function isEmail(value: any): value is string {
   return isNonEmptyString(value) && /^[^@]+@[^@]+$/.test(value);
 }
 
+/**
+ * Any national or international number, however it is grouped: an optional `+` / `00`,
+ * digits separated by spaces, `-`, `.`, `/` or parentheses (a `(0)` trunk prefix included),
+ * and an optional extension (`ext`, `x`, `#`). The number itself must hold 7–15 digits
+ * (E.164 allows at most 15). It used to accept only the North American 3-3-4 shape, which
+ * refused most numbers elsewhere (`+49 1751 212448`, `+44 20 7946 0958`).
+ */
 export function isPhoneNumber(value: any): value is string {
-  return (
-    isNonEmptyString(value) &&
-    /^(\+?\d{1,3}[-\s]?)?\(?\d{3}\)?[-\s]?\d{3}[-\s]?\d{4}(?:\s?(?:ext|ext\.|x|#)\s?(\d+))?$/i.test(
-      value,
-    )
-  );
+  if (!isNonEmptyString(value)) return false;
+
+  const match = /^\s*(?:\+|00)?\s*([\d(][\d\s().\/-]*?)(?:\s*(?:ext\.?|x|#)\s*\d{1,6})?\s*$/i.exec(value);
+
+  if (!match) return false;
+
+  const body = match[1].replace(/\(0\)/g, '');
+
+  if ((body.match(/\(/g) || []).length !== (body.match(/\)/g) || []).length) return false;
+
+  const digits = body.replace(/\D/g, '');
+
+  return digits.length >= 7 && digits.length <= 15;
 }
 
 export function isURL(value: any): value is string {
