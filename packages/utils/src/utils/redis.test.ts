@@ -35,7 +35,7 @@ import { AppError } from './error';
 import { checkRedisConfig, connect, createURI, disconnect } from './redis';
 
 const ENV_KEYS = [
-  'REDIS_HOST', 'REDIS_PORT', 'REDIS_USER', 'REDIS_PASS', 'REDIS_DB', 'REDIS_FLUSH_DB',
+  'REDIS_HOST', 'REDIS_PORT', 'REDIS_USER', 'REDIS_PASS', 'REDIS_DB', 'REDIS_TLS', 'REDIS_FLUSH_DB',
   'REDIS_MAX_RETRIES', 'REDIS_RETRY_DELAY', 'REDIS_RETRY_MAX_DELAY'
 ] as const;
 
@@ -116,6 +116,17 @@ describe('checkRedisConfig', () => {
     expect(checkRedisConfig({ host: 'h' }).flush).toBe(false);
   });
 
+  it('leaves tls off unless asked for, and reads it from env', () => {
+    expect(checkRedisConfig({ host: 'h' }).tls).toBe(false);
+
+    process.env.REDIS_TLS = '';
+    expect(checkRedisConfig({ host: 'h' }).tls).toBe(false);
+
+    process.env.REDIS_TLS = 'true';
+    expect(checkRedisConfig({ host: 'h' }).tls).toBe(true);
+    expect(checkRedisConfig({ host: 'h', tls: false }).tls).toBe(false);
+  });
+
   it('rejects an unparseable flush value', () => {
     expect(() => checkRedisConfig({ host: 'h', flush: 'maybe' as any })).toThrow(AppError);
   });
@@ -156,6 +167,10 @@ describe('createURI', () => {
 
   it('includes user and password', () => {
     expect(createURI('localhost', 6379, 'admin', 'secret')).toBe('redis://admin:secret@localhost:6379');
+  });
+
+  it('switches to rediss when tls is on', () => {
+    expect(createURI('cache', 6379, '', 'secret', 0, true)).toBe('rediss://:secret@cache:6379/0');
   });
 
   it('uses a leading colon when only a password is set', () => {

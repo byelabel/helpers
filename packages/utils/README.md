@@ -443,6 +443,7 @@ await redis.disconnect();
 | `user` | `REDIS_USER` |
 | `pass` | `REDIS_PASS` |
 | `db` | `REDIS_DB` |
+| `tls` | `REDIS_TLS` (default `false`; encrypted connection, required by ElastiCache with a password) |
 | `maxRetries` | `REDIS_MAX_RETRIES` (default `10`; max connect attempts) |
 | `retryDelay` | `REDIS_RETRY_DELAY` (default `500`; ms; initial backoff, doubles per attempt) |
 | `retryMaxDelay` | `REDIS_RETRY_MAX_DELAY` (default `5000`; ms; backoff cap) |

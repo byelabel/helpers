@@ -19,6 +19,7 @@ export type IRedisOptions = {
   user?: string;
   pass?: string;
   db?: number | string;
+  tls?: boolean;
   flush?: boolean;
   maxRetries?: number;
   retryDelay?: number;
@@ -31,6 +32,7 @@ const optionsSchema = joi.object<IRedisOptions>({
   user: joi.string().trim().allow('').optional(),
   pass: joi.string().trim().allow('').optional(),
   db: joi.alternatives().try(joi.number().integer().min(0), joi.string().trim()).optional(),
+  tls: joi.boolean().truthy('true', 'TRUE', 'True').falsy('false', 'FALSE', 'False', '').default(false),
   flush: joi.boolean().truthy('true', 'TRUE', 'True').falsy('false', 'FALSE', 'False').default(false),
   maxRetries: joi.number().integer().min(0).default(10),
   retryDelay: joi.number().integer().min(0).default(500),
@@ -44,6 +46,7 @@ export function checkRedisConfig(options?: IRedisOptions): IRedisOptions {
     user: options?.user ?? process.env.REDIS_USER,
     pass: options?.pass ?? process.env.REDIS_PASS,
     db: options?.db ?? process.env.REDIS_DB,
+    tls: options?.tls ?? process.env.REDIS_TLS,
     flush: options?.flush ?? process.env.REDIS_FLUSH_DB,
     maxRetries: options?.maxRetries ?? process.env.REDIS_MAX_RETRIES,
     retryDelay: options?.retryDelay ?? process.env.REDIS_RETRY_DELAY,
@@ -59,8 +62,8 @@ export function checkRedisConfig(options?: IRedisOptions): IRedisOptions {
   return value;
 }
 
-export function createURI(host: string, port: string | number, user?: string, pass?: string, db?: string | number) {
-  const url = ['redis://'];
+export function createURI(host: string, port: string | number, user?: string, pass?: string, db?: string | number, tls = false) {
+  const url = [tls ? 'rediss://' : 'redis://'];
 
   const username = isNonEmptyString(user) ? encodeURIComponent(user) : '';
   const password = isNonEmptyString(pass) ? encodeURIComponent(pass) : '';
@@ -90,13 +93,21 @@ function createRedisClient(opts: IRedisOptions): any {
   if (hosts.length > 1) {
     return createCluster({
       rootNodes: hosts.map((host, index) => ({
-        url: createURI(host, (ports?.[index] || ports?.[0]), (users?.[index] || users?.[0]), (passes?.[index] || passes?.[0]))
-      }))
+        url: createURI(host, (ports?.[index] || ports?.[0]), (users?.[index] || users?.[0]), (passes?.[index] || passes?.[0]), undefined, opts.tls)
+      })),
+      // nodes found through the cluster do not inherit the scheme or the credentials of the root nodes
+      ...(opts.tls && {
+        defaults: {
+          username: users?.[0],
+          password: passes?.[0],
+          socket: { tls: true }
+        }
+      })
     });
   }
 
   return createClient({
-    url: createURI(hosts[0], ports?.[0], users?.[0], passes?.[0], opts.db)
+    url: createURI(hosts[0], ports?.[0], users?.[0], passes?.[0], opts.db, opts.tls)
   });
 }
 
