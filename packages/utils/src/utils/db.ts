@@ -309,7 +309,8 @@ export function trimSql(sql?: string | null): string {
 }
 
 export function escapeString<T>(str: T | string | number, withQuotes: boolean = false): T | string | number {
-  if (isNonEmptyString(str) || isNumeric(str)) {
+  // quoting turns arrays and objects into text as well, so that text has to be escaped too
+  if (withQuotes || isNonEmptyString(str) || isNumeric(str)) {
     str = String(str);
   }
 
@@ -628,28 +629,23 @@ export function filterSequelizeConverter(params: any): any {
 }
 
 function filterValueConverter(formula: string | Function, param: any): any {
-  let value;
-
   if (isFunction(formula)) {
-    value = (formula as Function)(param);
-  } else if (isArray(param)) {
-    value = (formula as string).replace(
-      new RegExp('{value}', 'g'),
-      param.reduce((arr: any, val: any) => [...arr, ((isNumber(val) || isBoolean(val)) ? val : escapeString(val, true))], []).join(', ')
-    );
-  } else if (isNumber(param) || isBoolean(param)) {
-    value = (formula as string).replace(
-      new RegExp('{value}', 'g'),
-      String(param)
-    );
-  } else {
-    value = escapeString((formula as string).replace(
-      new RegExp('{value}', 'g'),
-      param
-    ), true);
+    return (formula as Function)(param);
   }
 
-  return value;
+  // The value goes in through a function: in a replacement string "$'", "$`" and "$&" insert parts
+  // of the formula, which can close the quotes around an escaped value (SQL injection)
+  const fill = (value: any): string => (formula as string).replace(/{value}/g, () => String(value));
+
+  if (isArray(param)) {
+    return fill(param.map((val: any) => (isNumber(val) || isBoolean(val)) ? val : escapeString(val, true)).join(', '));
+  }
+
+  if (isNumber(param) || isBoolean(param)) {
+    return fill(param);
+  }
+
+  return escapeString(fill(param), true);
 }
 
 export async function filtering(params: IFilter, mapper?: Function, joiner: IFilterJoinParams = 'and'): Promise<string> {

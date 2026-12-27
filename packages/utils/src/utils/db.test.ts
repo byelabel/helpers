@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkDBConfig, trimSql } from './db';
+import { checkDBConfig, escapeString, filtering, trimSql } from './db';
 import { AppError } from './error';
 
 const ENV_KEYS = [
@@ -192,4 +192,97 @@ describe('trimSql', () => {
     expect(trimSql()).toBe('');
     expect(trimSql(null)).toBe('');
   });
+});
+
+/**
+ * Reads the SQL as PostgreSQL would and returns what is left outside string literals, so a value
+ * that breaks out of its quotes becomes visible.
+ */
+function outsideLiterals(sql: string): string {
+  const rest = sql.replace(/'(?:[^']|'')*'/g, '?');
+
+  expect(rest).not.toContain(`'`);
+
+  return rest;
+}
+
+describe('escapeString', () => {
+  it('doubles single quotes', () => {
+    expect(escapeString(`O'Brien`)).toBe(`O''Brien`);
+    expect(escapeString(`O'Brien`, true)).toBe(`'O''Brien'`);
+  });
+
+  it('leaves values without quotes as they are', () => {
+    expect(escapeString('abc', true)).toBe(`'abc'`);
+    expect(escapeString(12, true)).toBe(`'12'`);
+    expect(escapeString('', true)).toBe(`''`);
+    expect(escapeString(null, true)).toBe(`'null'`);
+  });
+
+  it('escapes arrays and objects when quoting them', () => {
+    expect(escapeString([`a' OR 1=1 --`], true)).toBe(`'a'' OR 1=1 --'`);
+    expect(escapeString({ toString: () => `a' OR 1=1 --` }, true)).toBe(`'a'' OR 1=1 --'`);
+  });
+});
+
+describe('filtering', () => {
+  it.each([
+    ['equals', 'abc', `"code" = 'abc'`],
+    ['notEquals', 'abc', `"code" != 'abc'`],
+    ['contains', 'abc', `"code" ILIKE '%abc%'`],
+    ['startsWith', 'abc', `"code" ILIKE 'abc%'`],
+    ['endsWith', 'abc', `"code" ILIKE '%abc'`],
+    ['equals', 5, `"code" = 5`],
+    ['equals', true, `"code" = true`],
+    ['isAnyOf', ['a', 2, false], `"code" IN ('a', 2, false)`],
+    ['between', ['a', 'b'], `"code" BETWEEN 'a' AND 'b'`],
+    ['contains', `O'Brien`, `"code" ILIKE '%O''Brien%'`]
+  ])('builds %s with %j', async (operator, value, sql) => {
+    expect(await filtering([['code', operator, value]] as any)).toBe(sql);
+  });
+
+  it('accepts a flat object', async () => {
+    expect(await filtering({ code: 'a', type: ['b', 'c'] } as any)).toBe(`"code" = 'a' AND "type" IN ('b', 'c')`);
+  });
+
+  // "$'", "$`", "$&" and "$$" are special in the replacement string of String.replace
+  const payloads = [
+    `$' OR 1=1 --`,
+    `$') OR 1=1 --`,
+    '$` OR 1=1 --',
+    `$& OR 1=1 --`,
+    `$$' OR 1=1 --`,
+    `$1' OR 1=1 --`,
+    `' OR 1=1 --`,
+    `{value}' OR 1=1 --`
+  ];
+
+  const operators: [string, string][] = [
+    ['equals', '='],
+    ['notEquals', '!='],
+    ['contains', 'ILIKE'],
+    ['notContains', 'NOT ILIKE'],
+    ['startsWith', 'ILIKE'],
+    ['endsWith', 'ILIKE'],
+    ['greater', '>'],
+    ['lessOrEquals', '<=']
+  ];
+
+  for (const payload of payloads) {
+    it.each(operators)(`keeps ${JSON.stringify(payload)} inside the literal with %s`, async (operator, sqlOperator) => {
+      const sql = await filtering([['code', operator, payload]] as any);
+
+      expect(outsideLiterals(sql)).toBe(`"code" ${sqlOperator} ?`);
+      expect(sql).toContain(payload.replace(/'/g, () => `''`));
+    });
+
+    it(`keeps ${JSON.stringify(payload)} inside the literal in lists`, async () => {
+      const escaped = payload.replace(/'/g, () => `''`);
+
+      expect(await filtering([['code', 'isAnyOf', [payload, 'x']]] as any)).toBe(`"code" IN ('${escaped}', 'x')`);
+      expect(await filtering({ code: [payload, 'x'] } as any)).toBe(`"code" IN ('${escaped}', 'x')`);
+      expect(await filtering([['code', 'between', [payload, 'x']]] as any)).toBe(`"code" BETWEEN '${escaped}' AND 'x'`);
+      expect(outsideLiterals(await filtering([['code', 'isAnyOf', [[payload]]]] as any))).toBe(`"code" IN (?)`);
+    });
+  }
 });

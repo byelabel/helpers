@@ -184,7 +184,7 @@ Uses **`redis` v5**. Services that need BullMQ bring their own `ioredis` client 
 | `disconnect` | `() => Promise<void>` | |
 | `sequelize` | `() => Sequelize` | The live connection for this PID. **Call it** — `db.sequelize().query(...)`. |
 | `trimSql` | `(sql?) => string` | Strips leading/trailing whitespace per line and drops blank lines. Wrap every template-literal query in it. |
-| `escapeString` | `(str, withQuotes = false) => string` | `'` → `''`, optional wrapping quotes. |
+| `escapeString` | `(str, withQuotes = false) => string` | `'` → `''`, optional wrapping quotes; with quotes, arrays and objects are turned into text and escaped too. |
 | `filtering` | `(params: IFilter, mapper?: Function, joiner: 'and'\|'or' = 'and') => Promise<string>` | **The filter compiler.** Turns the wire filter into a raw SQL `WHERE` fragment. Accepts an array of `[column, operator, value?]` tuples, nested `{ and: [...] }` / `{ or: [...] }` objects, or a flat `{ col: value }` map (array value ⇒ `isAnyOf`, scalar ⇒ `equals`). `mapper(result, raw)` may rewrite `[lhs, operator, value]` — every service uses it to qualify the column with its alias. |
 | `sorting` | `(params: ISortParams[], defaultParams = []) => ISort[]` | Normalizes direction to `ASC`/`DESC`, falls back to `defaultParams`. |
 | `JoiFilter` | `(name, type: 'string'\|'id'\|'bool'\|'number'\|'date' = 'string', label?, valid?) => Joi.Schema` | Builds the `joi.alternatives()` for one filterable column, restricted to the operator set for that type. Feed the results into `joi.array().items(...)` — see any `*.dto.ts`. |
@@ -349,7 +349,7 @@ Offset lists return `IList` (`total.all` / `total.filtered`); cursor lists retur
 - **`sequelize` is a function, not a value.** `db.sequelize().query(...)`. It returns `undefined` before `db.connect()` resolves.
 - **`throwAppError` returns `void`.** TypeScript does not treat it as `never`, so control flow is not narrowed after a call — hence the `subscription!` non-null assertions all over the services.
 - **`isObject` is plain objects only**; use `isObjectLike` for dates/arrays/errors. **`isNonNullObject` requires at least one key** — `{}` is false, which quietly changes behaviour for empty payloads.
-- **`filtering` interpolates values into raw SQL** (via `escapeString`) rather than binding them. It is only safe because column names and operators are whitelisted by the `JoiFilter` schema upstream. **Never** pass an unvalidated filter to it.
+- **`filtering` interpolates values into raw SQL** (via `escapeString`) rather than binding them. It is only safe because column names and operators are whitelisted by the `JoiFilter` schema upstream. **Never** pass an unvalidated filter to it. When putting a value into SQL text with `String.replace`, pass a function (`.replace(/{value}/g, () => value)`): in a replacement string `$'` and `` $` `` insert parts of the template and undo the escaping.
 - **`getList`'s `sqlBody` is invoked three times** with different flags. A `sqlBody` that ignores `withColumns`/`onlyDefaults` produces a wrong `total.all` or a count query that selects columns.
 - **`getInfiniteList` requires the `n` column**; forgetting `ROW_NUMBER() OVER (…) AS "n"` fails at runtime, not compile time. `usePid: true` also changes the cursor column to `pid` and the validity check to numeric.
 - **`receiveMessage` acks on error.** A handler that throws loses the message — there is no DLQ. Persist before you can fail.
